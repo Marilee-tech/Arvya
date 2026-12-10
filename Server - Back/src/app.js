@@ -21,10 +21,24 @@ const app = express()
 //
 // credentials: true autorise notamment
 // l'envoi et la réception des cookies.
+const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173'
+
 app.use(cors({
-    origin: 'http://localhost:5173',
+    origin: FRONTEND_URL,
     credentials: true
 }))
+
+// CSRF protection: refuse changes coming from another website
+app.use((req, res, next) => {
+    const isReadOnly = ['GET', 'HEAD', 'OPTIONS'].includes(req.method)
+    const origin = req.get('origin')
+
+    if (!isReadOnly && origin && origin !== FRONTEND_URL) {
+        return res.status(403).json({ message: 'Origine non autorisée' })
+    }
+
+    next()
+})
 app.use(express.json())
 app.use(cookieParser())
 
