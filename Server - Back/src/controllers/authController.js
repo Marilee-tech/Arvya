@@ -533,7 +533,7 @@ const forgotPassword = async (req, res) => {
         }
 
         const [rows] = await db.query(
-            `SELECT id_utilisateur, email, prenom
+            `SELECT id_utilisateur, email, prenom, mot_de_passe
        FROM Utilisateur
        WHERE email = ?`,
             [email]
@@ -558,7 +558,7 @@ const forgotPassword = async (req, res) => {
                 id: utilisateur.id_utilisateur,
                 type: 'reset-password'
             },
-            process.env.JWT_SECRET,
+            process.env.JWT_SECRET + utilisateur.mot_de_passe,
             {
                 expiresIn: '15m'
             }
@@ -667,79 +667,53 @@ const forgotPassword = async (req, res) => {
 
 
 const resetPassword = async (req, res) => {
+    const invalidLink = { message: 'Lien de réinitialisation invalide ou expiré' }
+
     try {
-        const {
-            token,
-            nouveauMotDePasse
-        } = req.body
+        const { token, nouveauMotDePasse } = req.body
 
         if (!token || !nouveauMotDePasse) {
-            return res.status(400).json({
-                message: 'Informations manquantes'
-            })
+            return res.status(400).json({ message: 'Informations manquantes' })
         }
 
         if (nouveauMotDePasse.length < 8) {
-            return res.status(400).json({
-                message:
-                    'Le mot de passe doit contenir au moins 8 caractères'
-            })
+            return res.status(400).json({ message: 'Le mot de passe doit contenir au moins 8 caractères' })
         }
 
-        let decoded
+        // decode only reads the id, it does not prove anything yet
+        const payload = jwt.decode(token)
 
+        if (!payload?.id) {
+            return res.status(401).json(invalidLink)
+        }
+
+        const [rows] = await db.query(
+            'SELECT mot_de_passe FROM Utilisateur WHERE id_utilisateur = ?',
+            [payload.id]
+        )
+
+        if (!rows[0]) {
+            return res.status(401).json(invalidLink)
+        }
+
+        // verify checks the signature and the expiration
         try {
-            decoded = jwt.verify(
-                token,
-                process.env.JWT_SECRET
-            )
+            jwt.verify(token, process.env.JWT_SECRET + rows[0].mot_de_passe)
         } catch {
-            return res.status(401).json({
-                message:
-                    'Lien de réinitialisation invalide ou expiré'
-            })
+            return res.status(401).json(invalidLink)
         }
 
-        if (decoded.type !== 'reset-password') {
-            return res.status(401).json({
-                message:
-                    'Token de réinitialisation invalide'
-            })
-        }
+        const passwordHash = await bcrypt.hash(nouveauMotDePasse, 10)
 
-        const motDePasseHash = await bcrypt.hash(
-            nouveauMotDePasse,
-            10
+        await db.query(
+            'UPDATE Utilisateur SET mot_de_passe = ? WHERE id_utilisateur = ?',
+            [passwordHash, payload.id]
         )
 
-        const [resultat] = await db.query(
-            `UPDATE Utilisateur
-       SET mot_de_passe = ?
-       WHERE id_utilisateur = ?`,
-            [
-                motDePasseHash,
-                decoded.id
-            ]
-        )
-
-        if (resultat.affectedRows === 0) {
-            return res.status(404).json({
-                message: 'Utilisateur non trouvé'
-            })
-        }
-
-        res.status(200).json({
-            message:
-                'Mot de passe modifié avec succès'
-        })
-
+        res.status(200).json({ message: 'Mot de passe modifié avec succès' })
     } catch (error) {
         console.log(error)
-
-        res.status(500).json({
-            message:
-                'Erreur lors de la réinitialisation du mot de passe'
-        })
+        res.status(500).json({ message: 'Erreur lors de la réinitialisation du mot de passe' })
     }
 }
 
